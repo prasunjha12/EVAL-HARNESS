@@ -1,5 +1,7 @@
 # EVAL-HARNESS
 
+[![tests](https://github.com/prasunjha12/EVAL-HARNESS/actions/workflows/tests.yml/badge.svg)](https://github.com/prasunjha12/EVAL-HARNESS/actions/workflows/tests.yml)
+
 A minimal, **zero-dependency** LLM eval harness: `cases -> target -> graders -> SQLite -> report diff`.
 
 Built to be the measurement layer for an agent project, and generic enough to open-source.
