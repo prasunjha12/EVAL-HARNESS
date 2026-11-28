@@ -98,8 +98,10 @@ def render_run(run: Run, cases: dict[str, Case]) -> str:
     return "\n".join(lines)
 
 
-def render_compare(a: Run, b: Run, cases: dict[str, Case]) -> str:
-    """Diff run A (baseline) against run B (candidate). Regressions called out."""
+def render_compare(a: Run, b: Run, cases: dict[str, Case]) -> tuple[str, bool]:
+    """Diff run A (baseline) against run B (candidate). Regressions called out.
+
+    Returns a tuple of (markdown report, has_regressions)."""
 
     def rate(run: Run) -> tuple[int, int]:
         return sum(1 for r in run.results if r.passed), len(run.results)
@@ -161,7 +163,7 @@ def render_compare(a: Run, b: Run, cases: dict[str, Case]) -> str:
     else:
         lines.append("No regressions detected.")
     lines.append("")
-    return "\n".join(lines)
+    return "\n".join(lines), bool(regressions)
 
 
 def summarise_failures(results: list[CaseResult], limit: int = 10) -> list[str]:

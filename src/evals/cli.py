@@ -30,8 +30,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     target = build_target(args.target)
     store = Store(args.db)
 
-    print(f"target={args.target} config={target.config_hash} cases={len(cases)} "
-          f"repeats={args.repeats} cache={'off' if args.no_cache else 'on'}")
+    if args.output_format != "json":
+        print(f"target={args.target} config={target.config_hash} cases={len(cases)} "
+              f"repeats={args.repeats} cache={'off' if args.no_cache else 'on'}")
     run = run_suite(
         cases,
         target,
@@ -40,6 +41,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         concurrency=args.concurrency,
         store=store,
         use_cache=not args.no_cache,
+        timeout=args.timeout,
     )
 
     report = render_run(run, {case.id: case for case in cases})
@@ -47,10 +49,24 @@ def cmd_run(args: argparse.Namespace) -> int:
     report_path = Path("runs") / f"{run.run_id}.md"
     report_path.write_text(report, encoding="utf-8")
 
-    print()
-    print(report)
-    print(f"report: {report_path}")
-    print(f"run id: {run.run_id}")
+    if args.output_format == "json":
+        import json as _json
+        print(_json.dumps({
+            "run_id": run.run_id,
+            "target": run.target,
+            "config_hash": run.config_hash,
+            "created_at": run.created_at,
+            "pass_rate": run.pass_rate,
+            "cost_usd": run.cost_usd,
+            "duration_ms": run.duration_ms,
+            "cases": len(run.results),
+            "passed": sum(1 for r in run.results if r.passed),
+        }, indent=2))
+    else:
+        print()
+        print(report)
+        print(f"report: {report_path}")
+        print(f"run id: {run.run_id}")
     store.close()
     return 0
 
@@ -63,9 +79,13 @@ def cmd_compare(args: argparse.Namespace) -> int:
         candidate = store.load_run(args.run_b)
     except KeyError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        store.close()
         return 1
-    print(render_compare(baseline, candidate, cases))
+    report, has_regressions = render_compare(baseline, candidate, cases)
+    print(report)
     store.close()
+    if args.fail_on_regression and has_regressions:
+        return 2
     return 0
 
 
@@ -146,6 +166,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--repeats", type=int, default=1)
     run.add_argument("--concurrency", type=int, default=5)
     run.add_argument("--no-cache", action="store_true")
+    run.add_argument("--timeout", type=float, default=None,
+                   help="per-case timeout in seconds")
+    run.add_argument("--output-format", choices=["markdown", "json"], default="markdown",
+                   help="report output format")
     run.set_defaults(func=cmd_run)
 
     compare = sub.add_parser("compare", help="diff two runs")
@@ -153,6 +177,8 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("run_a", help="baseline run id")
     compare.add_argument("run_b", help="candidate run id")
     compare.add_argument("--cases", default="cases")
+    compare.add_argument("--fail-on-regression", action="store_true",
+                   help="exit with code 2 if any regression is detected")
     compare.set_defaults(func=cmd_compare)
 
     runs = sub.add_parser("list-runs", help="recent runs")

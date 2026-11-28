@@ -7,12 +7,15 @@ Design notes that matter:
     numbers on a non-deterministic system are noise.
   * A target exception is recorded as a failed CaseResult, never swallowed and
     never allowed to kill the suite.
+  * A target that hangs is killed per-case via `timeout`; a timed-out case is
+    recorded as a failed CaseResult.
 """
 
 from __future__ import annotations
 
 import concurrent.futures as cf
 import hashlib
+import sys
 import time
 import uuid
 from datetime import datetime, timezone
@@ -28,7 +31,8 @@ def cache_key(case: Case, target: Any) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:32]
 
 
-def _execute(case: Case, target: Any, store: Store | None, use_cache: bool) -> tuple[dict, float, float]:
+def _execute(case: Case, target: Any, store: Store | None, use_cache: bool,
+             timeout: float | None = None) -> tuple[dict, float, float]:
     key = cache_key(case, target)
     if use_cache and store is not None:
         hit = store.get_cache(key)
@@ -36,7 +40,18 @@ def _execute(case: Case, target: Any, store: Store | None, use_cache: bool) -> t
             return hit["output"], hit["latency_ms"], hit["cost_usd"]
 
     started = time.perf_counter()
-    output = target.run(case)
+    if timeout is not None:
+        with cf.ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(target.run, case)
+            try:
+                output = future.result(timeout=timeout)
+            except cf.TimeoutError:
+                future.cancel()
+                raise TimeoutError(
+                    f"target {target.name!r} exceeded {timeout}s for case {case.id!r}"
+                )
+    else:
+        output = target.run(case)
     latency_ms = (time.perf_counter() - started) * 1000
 
     if not isinstance(output, dict):
@@ -58,9 +73,10 @@ def _run_one(
     graders: Sequence[GraderFn],
     store: Store | None,
     use_cache: bool,
+    timeout: float | None = None,
 ) -> CaseResult:
     try:
-        output, latency_ms, cost_usd = _execute(case, target, store, use_cache)
+        output, latency_ms, cost_usd = _execute(case, target, store, use_cache, timeout)
     except Exception as exc:  # noqa: BLE001 - a broken target must not kill the suite
         return CaseResult(
             case_id=case.id,
@@ -98,6 +114,7 @@ def run_suite(
     store: Store | None = None,
     use_cache: bool = True,
     progress: bool = True,
+    timeout: float | None = None,
 ) -> Run:
     if not cases:
         raise ValueError("cannot run a suite with no cases")
@@ -112,11 +129,12 @@ def run_suite(
     results: list[CaseResult] = []
 
     with cf.ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
-        futures = [pool.submit(_run_one, c, r, target, graders, store, use_cache) for c, r in jobs]
+        futures = [pool.submit(_run_one, c, r, target, graders, store, use_cache, timeout)
+                   for c, r in jobs]
         for done, future in enumerate(cf.as_completed(futures), start=1):
             results.append(future.result())
             if progress and (done % 10 == 0 or done == len(futures)):
-                print(f"  {done}/{len(futures)} executions", flush=True)
+                print(f"  {done}/{len(futures)} executions", file=sys.stderr, flush=True)
 
     order = {case.id: i for i, case in enumerate(cases)}
     results.sort(key=lambda r: (order.get(r.case_id, 0), r.repeat))
