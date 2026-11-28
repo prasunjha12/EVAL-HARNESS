@@ -20,6 +20,8 @@ jobs:
 
       - name: Unit tests
         run: python -m unittest discover -s tests -v
+        env:
+          PYTHONPATH: src
 
       - name: Oracle target must score 100%
         run: |
